@@ -1,132 +1,105 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Turnos API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+API REST para planificar los turnos de trabajo de los empleados de un negocio. Hecha con NestJS 12, Prisma y PostgreSQL.
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+- Un **ADMIN** gestiona empleados y les asigna turnos.
+- Un **EMPLOYEE** inicia sesión y consulta sus propios turnos.
+- Un empleado nunca puede tener dos turnos que se solapen.
 
-## Description
+## Stack
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
+- NestJS 12 con `@nestjs/authentication` (JWT) y `@nestjs/authorization` (políticas por rol)
+- Prisma 6 + PostgreSQL 17
+- Zod para validar las peticiones
+- Swagger en `/docs`
+- Jest + Supertest
 
-## Project setup
+## Decisión técnica: solapamiento de turnos
 
-```bash
-$ npm install
+Comprobar el solapamiento en el código (consultar y luego insertar) falla cuando llegan dos peticiones a la vez: las dos consultan, ninguna ve a la otra y ambas insertan. Por eso la regla vive en la base de datos, con una *exclusion constraint* de PostgreSQL:
+
+```sql
+ALTER TABLE "Shift"
+  ADD CONSTRAINT "Shift_no_overlap"
+  EXCLUDE USING gist ("employeeId" WITH =, tstzrange("startsAt", "endsAt") WITH &&);
 ```
 
-## Compile and run the project
+Los rangos son `[inicio, fin)`, así que un turno puede empezar justo cuando termina el anterior. La API traduce la violación a un `409 Conflict`. Hay un test e2e que lanza dos turnos solapados en paralelo y comprueba que solo se guarda uno.
+
+Prisma no puede modelar esta restricción, por eso está escrita a mano en la migración `shift_constraints`, junto a un `CHECK` que exige `endsAt > startsAt`.
+
+## Puesta en marcha
+
+Requisitos: Node.js 22.18+ y Docker.
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+npm install
+cp .env.example .env        # completa JWT_SECRET y las contraseñas
+docker compose up -d
+npx prisma migrate deploy
+npx prisma db seed          # crea el admin de ADMIN_EMAIL / ADMIN_PASSWORD
+npm run start:dev
 ```
 
-## Run tests
+La API queda en `http://localhost:3000` y la documentación interactiva en `http://localhost:3000/docs`.
+
+## Endpoints
+
+| Método | Ruta | Rol | Descripción |
+| --- | --- | --- | --- |
+| POST | `/auth/login` | público | Devuelve un `accessToken` (JWT, 1 h) |
+| GET | `/auth/me` | cualquiera | Usuario actual |
+| POST | `/employees` | ADMIN | Crea un empleado, opcionalmente con cuenta (`account`) |
+| GET | `/employees` | ADMIN | Lista empleados |
+| GET | `/employees/:id` | ADMIN | Detalle |
+| PATCH | `/employees/:id` | ADMIN | Edita datos o `active` |
+| DELETE | `/employees/:id` | ADMIN | Borra el empleado, su cuenta y sus turnos |
+| POST | `/shifts` | ADMIN | Asigna un turno |
+| GET | `/shifts?employeeId=&from=&to=` | ADMIN | Turnos filtrados por empleado y rango |
+| GET | `/shifts/:id` | ADMIN | Detalle |
+| PUT | `/shifts/:id` | ADMIN | Reprograma un turno |
+| DELETE | `/shifts/:id` | ADMIN | Elimina un turno |
+| GET | `/shifts/me?from=&to=` | EMPLOYEE | Turnos propios |
+
+Las fechas van en ISO 8601 con zona horaria (`2027-01-01T08:00:00-03:00`). El filtro `from`/`to` devuelve los turnos que se cruzan con ese rango.
+
+Ejemplo:
 
 ```bash
-# unit tests
-$ npm run test
+curl -X POST localhost:3000/auth/login -H 'content-type: application/json' \
+  -d '{"email":"admin@turnos.local","password":"..."}'
 
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+curl -X POST localhost:3000/shifts -H "authorization: Bearer $TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"employeeId":1,"startsAt":"2027-01-01T08:00:00Z","endsAt":"2027-01-01T12:00:00Z"}'
 ```
 
-## Deployment
+### Reglas
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
+- `401` sin token o con token inválido; `403` si el rol no alcanza.
+- El rol se lee de la base en cada petición: si se borra un usuario o cambia su rol, su token deja de valer al momento.
+- Login con email o contraseña incorrectos responde igual en ambos casos, para no revelar qué emails existen.
+- No se asignan turnos a empleados inactivos (`409`).
 
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+## Tests
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+npm test            # unitarios
+npm run test:e2e    # e2e, contra la base turnos_test
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+Los e2e usan una base `turnos_test` en el mismo Postgres (se crea y migra sola) porque vacían las tablas. Se puede apuntar a otra con `TEST_DATABASE_URL`.
 
-## Observability
+## Estructura
 
-In production applications, observability is essential for understanding how your system behaves, detecting issues early, and maintaining reliable performance.
-
-[NestJS Observe](https://observe.nestjs.com) automatically instruments your NestJS application, giving you deep visibility into your system with minimal setup:
-
-- **Distributed tracing:** Follow requests across services and understand how they flow through your system.
-- **Waterfall analysis:** Visualize request execution and identify slow operations, bottlenecks, and unexpected delays.
-- **Performance analysis:** Analyze application performance in real time and quickly pinpoint areas that need optimization.
-- **Metrics:** Track key application and infrastructure metrics to understand system health and performance trends.
-- **Logging:** Centralize and correlate logs with traces and other telemetry to make debugging easier.
-- **Error tracking:** Detect errors quickly and investigate their root causes with the surrounding context.
-- **SLA monitoring:** Track service-level objectives and identify when your application is approaching or exceeding defined thresholds.
-- **Alarms and alerts:** Set up alerts for critical errors, performance degradation, SLA violations, and other anomalies so your team can react quickly.
-
-To add it to this project, run this and approve the code it prints at [observe.nestjs.com/link](https://observe.nestjs.com/link) - signing up for free if you have no account:
-
-```bash
-$ npx @nestjs/observe link
 ```
-
-It installs `@nestjs/observe`, wires it into `AppModule` and `main.ts`, and writes the app key and secret into `.env`, which every `nest start` script (`start`, `start:dev`, `start:debug`) then loads. In production, set `OBSERVE_APP_KEY` and `OBSERVE_APP_SECRET` in the environment instead.
-
-Or do it by hand:
-
-```bash
-$ npm install @nestjs/observe
+src/
+  auth/        login, JWT y política de roles
+  employees/   CRUD de empleados
+  shifts/      turnos y regla de solapamiento
+  prisma/      PrismaService y filtro que traduce errores de Prisma a HTTP
+prisma/
+  schema.prisma
+  migrations/
+  seed.mts     admin inicial
 ```
-
-Then follow the [setup guide](https://docs.nestjs.com/observability/sdk) - it takes a single import and an app key.
-
-The free plan needs no payment details and covers 300,000 events a month. You can also browse the [live demo](https://www.observe-demo.nestjs.com/dashboard) first - the whole dashboard over a busy service's data, with nothing to install.
-
-## Resources
-
-Check out a few resources that may come in handy when working with NestJS:
-
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Auto-instrument your application with [NestJS Observe](https://observe.nestjs.com). Distributed tracing, metrics, and logging made easy. Error tracking and performance monitoring for your NestJS applications.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
-
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
