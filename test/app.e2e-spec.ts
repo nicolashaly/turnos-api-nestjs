@@ -126,6 +126,24 @@ describe('Turnos API (e2e)', () => {
         .expect(403);
     });
 
+    it('a deactivated employee loses access', async () => {
+      const id = await createEmployee('off@test.local');
+      const token = await login('off@test.local', 'secret123');
+      await http()
+        .patch(`/employees/${id}`)
+        .auth(adminToken, { type: 'bearer' })
+        .send({ active: false })
+        .expect(200);
+      await http()
+        .get('/shifts/me')
+        .auth(token, { type: 'bearer' })
+        .expect(401);
+      await http()
+        .post('/auth/login')
+        .send({ email: 'off@test.local', password: 'secret123' })
+        .expect(401);
+    });
+
     it('answers 404 for a missing employee', () =>
       http()
         .patch('/employees/999999')

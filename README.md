@@ -79,7 +79,7 @@ curl -X POST localhost:3000/shifts -H "authorization: Bearer $TOKEN" \
 - `401` sin token o con token inválido; `403` si el rol no alcanza.
 - El rol se lee de la base en cada petición: si se borra un usuario o cambia su rol, su token deja de valer al momento.
 - Login con email o contraseña incorrectos responde igual en ambos casos, para no revelar qué emails existen.
-- No se asignan turnos a empleados inactivos (`409`).
+- Un empleado inactivo no puede iniciar sesi�n y su token deja de valer. Tampoco se le asignan turnos (`409`).
 
 ## Tests
 

@@ -7,7 +7,7 @@ const authUserSelect = {
   id: true,
   email: true,
   role: true,
-  employee: { select: { id: true } },
+  employee: { select: { id: true, active: true } },
 } as const;
 
 @Injectable()
@@ -22,7 +22,8 @@ export class AuthService {
       where: { id },
       select: authUserSelect,
     });
-    return user && toAuthUser(user);
+    // A deactivated employee loses access at once, even with a valid token.
+    return user && !isDeactivated(user) ? toAuthUser(user) : null;
   }
 
   /** Returns null for an unknown email or a wrong password alike. */
@@ -39,7 +40,7 @@ export class AuthService {
       password,
       user?.passwordHash,
     );
-    if (!valid || !user) return null;
+    if (!valid || !user || isDeactivated(user)) return null;
     if (this.passwordHasher.needsRehash(user.passwordHash)) {
       await this.prisma.user.update({
         where: { id: user.id },
@@ -50,12 +51,18 @@ export class AuthService {
   }
 }
 
-function toAuthUser(user: {
+interface UserRow {
   id: number;
   email: string;
   role: AuthUser['role'];
-  employee: { id: number } | null;
-}): AuthUser {
+  employee: { id: number; active: boolean } | null;
+}
+
+function isDeactivated(user: UserRow) {
+  return user.employee?.active === false;
+}
+
+function toAuthUser(user: UserRow): AuthUser {
   return {
     id: user.id,
     email: user.email,
