@@ -30,7 +30,7 @@ Prisma no puede modelar esta restricción, por eso está escrita a mano en la mi
 
 ## Puesta en marcha
 
-Requisitos: Node.js 22.18+ y Docker.
+Requisitos: Node.js 24.9+ y Docker.
 
 ```bash
 npm install
@@ -79,7 +79,7 @@ curl -X POST localhost:3000/shifts -H "authorization: Bearer $TOKEN" \
 - `401` sin token o con token inválido; `403` si el rol no alcanza.
 - El rol se lee de la base en cada petición: si se borra un usuario o cambia su rol, su token deja de valer al momento.
 - Login con email o contraseña incorrectos responde igual en ambos casos, para no revelar qué emails existen.
-- Un empleado inactivo no puede iniciar sesi�n y su token deja de valer. Tampoco se le asignan turnos (`409`).
+- Un empleado inactivo no puede iniciar sesión y su token deja de valer. Tampoco se le asignan turnos (`409`).
 
 ## Tests
 
